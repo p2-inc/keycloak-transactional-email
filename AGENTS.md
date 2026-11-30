@@ -147,12 +147,18 @@ All endpoints require a valid Bearer token. GET requires `view-realm`; PUT/DELET
 ## Template Variables
 
 Every template receives base variables automatically:
-`realmName`, `userEmail`, `userFirstName`, `userLastName`, `username`, `locale`
+`realmName`, `userEmail`, `userFirstName`, `userLastName`, `username`, `locale`, `effectiveLocale`
 
-`locale` is a BCP 47 language tag, resolved through `KeycloakContext.resolveLocale` — the same call
-`FreeMarkerEmailTemplateProvider.processTemplate` uses, so both paths agree on the recipient's
-language. It is a language tag rather than the `Locale` object FreeMarker gets, because providers
-serialise the variable map to JSON and `Locale.toString()` produces the legacy `de_DE` form.
+Both locales are BCP 47 language tags (`pt-BR`, never `Locale.toString()`'s `pt_BR`), because
+providers serialise the variable map to JSON.
+- `locale` (recipientLocale()) - the recipient's stored UserModel.LOCALE, else the realm default,
+  else `en`. Deliberately NOT `KeycloakContext.resolveLocale` (what FreeMarker uses): for a
+  recipient with no stored locale that reads the current request's cookie / Accept-Language,
+  which on admin-triggered sends is the ADMIN's.
+- `effectiveLocale` - ResolvedTemplate.locale(), the locale the injected values are rendered in.
+  Set in sendViaProvider() so event details / bodyAttributes can't override it.
+They differ when routing falls through, e.g. a `de` recipient on the locale-less template gets
+`locale=de`, `effectiveLocale=en`.
 
 Per-type additional variables are listed in `KnownEmailTemplate` enum and returned by `GET /templates`.
 

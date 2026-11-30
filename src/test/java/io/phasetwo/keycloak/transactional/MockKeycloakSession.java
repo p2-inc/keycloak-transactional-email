@@ -45,6 +45,7 @@ class MockKeycloakSession {
   private String realmName = "test-realm";
   private String realmDisplayName;
   private String realmDefaultLocale;
+  private Locale requestLocale;
   private String userEmail = "user@example.com";
   private String userFirstName;
   private String userLastName;
@@ -56,6 +57,14 @@ class MockKeycloakSession {
 
   void setRealmDefaultLocale(String locale) {
     this.realmDefaultLocale = locale;
+  }
+
+  /**
+   * What {@code KeycloakContext.resolveLocale} answers, standing in for the current request's
+   * cookie / Accept-Language - e.g. an admin's browser language on an admin-triggered send.
+   */
+  void setRequestLocale(Locale locale) {
+    this.requestLocale = locale;
   }
 
   void setSmtpConfig(String key, String value) {
@@ -164,6 +173,9 @@ class MockKeycloakSession {
         KeycloakContext.class,
         (proxy, method, args) -> {
           if ("getRealm".equals(method.getName())) return realm;
+          if ("resolveLocale".equals(method.getName()) && requestLocale != null) {
+            return requestLocale;
+          }
           throw new UnsupportedOperationException("MockContext: " + method.getName());
         });
   }

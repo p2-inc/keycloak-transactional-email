@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.*;
 
 import io.phasetwo.keycloak.transactional.spi.TransactionalEmailProvider;
 import io.phasetwo.keycloak.transactional.template.TransactionalEmailTemplateProvider;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
@@ -659,5 +660,105 @@ class TransactionalEmailTemplateProviderTest {
     templateProvider.sendPasswordReset("https://example.com/reset", 60);
 
     assertThat(recordingProvider.lastFromName.get(), is("Keycloak"));
+  }
+
+  @Test
+  void locale_isTheRecipientsStoredLocale_asABcp47Tag() throws Exception {
+    // Java-style storage (pt_BR, as an IdP mapper might write it) still comes out as pt-BR: the
+    // map is serialised to JSON for the provider, where Locale.toString()'s pt_BR is wrong.
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "password-reset", "base-template");
+    mock.setRealmDefaultLocale("fr");
+    mock.setUserAttribute(UserModel.LOCALE, "pt_BR");
+
+    templateProvider.sendPasswordReset("https://example.com/reset", 60);
+
+    assertThat(recordingProvider.lastVars.get().get("locale"), is("pt-BR"));
+  }
+
+  @Test
+  void locale_fallsBackToTheRealmDefault_whenTheRecipientHasNoStoredLocale() throws Exception {
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "password-reset", "base-template");
+    mock.setRealmDefaultLocale("fr");
+
+    templateProvider.sendPasswordReset("https://example.com/reset", 60);
+
+    assertThat(recordingProvider.lastVars.get().get("locale"), is("fr"));
+  }
+
+  @Test
+  void locale_fallsBackToEnglish_whenNeitherRecipientNorRealmHasALocale() throws Exception {
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "password-reset", "base-template");
+
+    templateProvider.sendPasswordReset("https://example.com/reset", 60);
+
+    assertThat(recordingProvider.lastVars.get().get("locale"), is("en"));
+  }
+
+  @Test
+  void locale_ignoresTheCurrentRequestsLocale() throws Exception {
+    // An admin-triggered send ("Send verification email" in the admin console) runs inside the
+    // admin's request, so KeycloakContext.resolveLocale would answer with the admin's cookie or
+    // Accept-Language for a recipient with no stored locale. The recipient must get the realm
+    // default, not the admin's language.
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "email-verification", "verify-template");
+    mock.setRealmDefaultLocale("fr");
+    mock.setRequestLocale(Locale.JAPANESE);
+
+    templateProvider.sendVerifyEmail("https://example.com/verify", 60);
+
+    assertThat(recordingProvider.lastVars.get().get("locale"), is("fr"));
+  }
+
+  @Test
+  void effectiveLocale_isTheLocaleOfTheTemplateThatWon() throws Exception {
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "password-reset", "base-template");
+    mock.setAttribute(TEMPLATE_PREFIX + "password-reset.nl", "nl-template");
+    mock.setUserAttribute(UserModel.LOCALE, "nl-NL");
+
+    templateProvider.sendPasswordReset("https://example.com/reset", 60);
+
+    Map<String, Object> vars = recordingProvider.lastVars.get();
+    assertThat(vars.get("locale"), is("nl-NL"));
+    assertThat(vars.get("effectiveLocale"), is("nl"));
+  }
+
+  @Test
+  void localeAndEffectiveLocale_differ_forTheLocaleLessTemplate() throws Exception {
+    // The single-template case: one provider template holding every language, branching on
+    // locale. The injected values are still English, and effectiveLocale says so.
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "executeActions", "base-execute-actions-template");
+    mock.setLoginThemeMessage("en", "updatePasswordTitle", "Update password");
+    mock.setUserAttribute(UserModel.LOCALE, "de");
+    templateProvider.setAttribute(
+        org.keycloak.models.Constants.TEMPLATE_ATTR_REQUIRED_ACTIONS,
+        java.util.List.of("UPDATE_PASSWORD"));
+
+    templateProvider.sendExecuteActions("https://example.com/actions", 60);
+
+    Map<String, Object> vars = recordingProvider.lastVars.get();
+    assertThat(vars.get("locale"), is("de"));
+    assertThat(vars.get("effectiveLocale"), is("en"));
+    assertThat(vars.get("requiredActionsText"), is("Update password"));
+  }
+
+  @Test
+  void effectiveLocale_cannotBeOverriddenByEventDetails() throws Exception {
+    TransactionalEmailTemplateProvider templateProvider = buildProvider();
+    mock.setAttribute(TEMPLATE_PREFIX + "event-login_error", "login-error-template");
+
+    Event event = new Event();
+    event.setType(EventType.LOGIN_ERROR);
+    event.setTime(1710504000000L);
+    event.setDetails(Map.of("effectiveLocale", "xx"));
+
+    templateProvider.sendEvent(event);
+
+    assertThat(recordingProvider.lastVars.get().get("effectiveLocale"), is("en"));
   }
 }
