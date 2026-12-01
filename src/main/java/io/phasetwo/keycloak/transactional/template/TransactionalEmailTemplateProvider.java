@@ -56,6 +56,8 @@ import org.keycloak.theme.Theme;
  * template body also fixes the locale used for the sender display name, {@code eventDateFormatted}
  * and {@code requiredActionsText}. Resolving those independently of the routing decision would
  * allow, say, a French template body to be filled in with German dates.
+ * Templates receive that locale as {@code effectiveLocale}, and the recipient's own locale as {@code
+ * locale} (see {@link #recipientLocale()}).
  *
  * <p>The sender address itself (as opposed to its display name) is deliberately not overridable
  * this way - it always comes from the realm's own SMTP "From" setting. Unlike the display name,
@@ -485,40 +487,36 @@ public class TransactionalEmailTemplateProvider extends FreeMarkerEmailTemplateP
       vars.put("userLastName", user.getLastName());
       vars.put("username", user.getUsername());
     }
-    resolveLocale().ifPresent(locale -> vars.put("locale", locale));
+    vars.put("locale", recipientLocale().toLanguageTag());
     return vars;
   }
 
   /**
-   * The recipient's locale as a BCP 47 language tag, e.g. {@code "de"} or {@code "pt-BR"}.
+   * The recipient's own locale, exposed to templates as {@code locale}: their stored profile
+   * locale ({@link UserModel#LOCALE}), else the realm's default locale, else {@link
+   * #BASE_TEMPLATE_LOCALE}. The same inputs {@link #candidateLocales()} routes on, without the
+   * language-subtag fallbacks.
    *
-   * <p>Resolved exactly the way {@link FreeMarkerEmailTemplateProvider#processTemplate} resolves
-   * it — through {@code KeycloakContext.resolveLocale}, honouring {@link
-   * Constants#IGNORE_ACCEPT_LANGUAGE_HEADER} — because the FreeMarker path already puts a {@code
-   * locale} into its template attributes. Without this, moving one email type to a transactional
-   * provider silently drops a variable the same template had before the move, and a provider-side
-   * template has no other way to pick a translation.
+   * <p>Like template routing, this deliberately does NOT use {@code KeycloakContext.resolveLocale}
+   * (the lookup FreeMarker uses): for a recipient with no stored locale that falls through to the
+   * CURRENT request's locale cookie and Accept-Language header, which for admin-triggered sends
+   * belong to the admin, not the recipient.
    *
-   * <p>A language tag rather than the {@link Locale} object FreeMarker receives: providers
-   * serialise this map to JSON, and {@code Locale.toString()} yields the legacy {@code de_DE} form
-   * rather than the {@code de-DE} every API here expects.
+   * <p>This can differ from the email's effective locale ({@code effectiveLocale}), which is the
+   * locale of the template that won routing - a German recipient sent the locale-less template gets
+   * {@code locale=de} but {@code effectiveLocale=en}. That is the point of exposing both: a single
+   * template can branch on {@code locale} for its own copy, while the values this extension
+   * injects ({@code requiredActionsText}, {@code eventDateFormatted}) follow {@code
+   * effectiveLocale}.
    */
-  private Optional<String> resolveLocale() {
-    try {
-      Locale locale =
-          session
-              .getContext()
-              .resolveLocale(
-                  user,
-                  Boolean.parseBoolean(
-                      String.valueOf(attributes.get(Constants.IGNORE_ACCEPT_LANGUAGE_HEADER))));
-      return Optional.ofNullable(locale).map(Locale::toLanguageTag);
-    } catch (Exception e) {
-      // Never fail a send over a missing translation: the mail itself still carries the link the
-      // user is waiting for, and a provider template without `locale` renders its default.
-      log.debugf(e, "Could not resolve recipient locale; sending without it");
-      return Optional.empty();
+  private Locale recipientLocale() {
+    for (String candidate : candidateLocales()) {
+      // Locale.forLanguageTag turns an ill-formed tag into ROOT ("und") rather than throwing, so a
+      // garbage stored value falls through to the next candidate instead of reaching the template.
+      Locale locale = Locale.forLanguageTag(candidate);
+      if (!locale.getLanguage().isEmpty()) return locale;
     }
+    return BASE_TEMPLATE_LOCALE;
   }
 
   private static String formatExpiration(long minutes) {
@@ -689,6 +687,8 @@ public class TransactionalEmailTemplateProvider extends FreeMarkerEmailTemplateP
     Map<String, String> smtpConfig = realm.getSmtpConfig();
     String fromEmail = smtpConfig.getOrDefault("from", "");
     String fromName = resolveFromDisplayName(templateName, resolved.locale(), smtpConfig);
+    // Set here rather than in baseVariables() so event details / bodyAttributes can't override it.
+    vars.put("effectiveLocale", resolved.locale().toLanguageTag());
 
     log.infof(
         "Sending email via transactional provider '%s' (templateId=%s, to=%s)",

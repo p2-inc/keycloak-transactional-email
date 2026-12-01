@@ -8,22 +8,27 @@ When an email is routed to a transactional provider, the dynamic template data i
 
 Every template receives these variables regardless of email type.
 
-| Variable        | Description                                                           |
-| --------------- | --------------------------------------------------------------------- |
-| `realmName`     | Realm display name, or capitalised realm ID if no display name is set |
-| `userEmail`     | Recipient email address                                               |
-| `userFirstName` | User first name                                                       |
-| `userLastName`  | User last name                                                        |
-| `username`      | Keycloak username                                                     |
-| `locale`        | Recipient locale as a BCP 47 language tag, e.g. `de` or `pt-BR`       |
+| Variable          | Description                                                                      |
+| ----------------- | -------------------------------------------------------------------------------- |
+| `realmName`       | Realm display name, or capitalised realm ID if no display name is set            |
+| `userEmail`       | Recipient email address                                                          |
+| `userFirstName`   | User first name                                                                  |
+| `userLastName`    | User last name                                                                   |
+| `username`        | Keycloak username                                                                |
+| `locale`          | Recipient's locale as a BCP 47 language tag, e.g. `de` or `pt-BR`                |
+| `effectiveLocale` | The email's [effective locale](configuration.md#one-locale-per-email), e.g. `en` |
 
-`locale` is resolved the same way Keycloak resolves it for FreeMarker templates — the user's locale, the `Accept-Language` header unless `IGNORE_ACCEPT_LANGUAGE_HEADER` is set, then the realm default. It is omitted when no locale can be resolved at all.
+`locale` is the recipient's own language: their stored profile locale, else the realm's default locale, else `en`. It never comes from the current request, so an email an admin triggers from the Admin Console doesn't pick up the admin's browser language.
 
-Use it to pick a translation in the provider's template, for example in SendGrid's Handlebars syntax:
+`effectiveLocale` is the locale of the template that was selected. The values this extension fills in for you (`requiredActionsText`, `eventDateFormatted`, the sender display name) are rendered in it. The two are the same whenever a template for the recipient's locale is configured. They differ when the email falls through to another template, most often the locale-less `template.<name>` mapping, whose effective locale is always `en`: a German recipient then gets `locale` = `de` and `effectiveLocale` = `en`.
+
+Use `locale` to pick a translation inside a single provider template, for example in SendGrid's Handlebars syntax:
 
 ```handlebars
 {{#equals locale "de"}}Passwort zurücksetzen{{else}}Reset your password{{/equals}}
 ```
+
+Values the extension injects stay in `effectiveLocale` in that setup, so `requiredActionsText` would still read `Update password`. Configure a `template.<name>.de` mapping if those need to be German too.
 
 ---
 

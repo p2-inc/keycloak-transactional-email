@@ -79,6 +79,8 @@ _providerConfig.ext-email-template.template.password-reset.fr = d-fr-template-id
 
 Each email resolves to a single **effective locale**, and every locale-dependent value this extension resolves is rendered in it: the template body, the sender display name, `eventDateFormatted` and `requiredActionsText`. A tier only wins if a template is actually configured for it, so the tier that picks the body also fixes the language of what gets injected into it - a French body can never arrive with German dates in it.
 
+The recipient's own language is still available to templates as `locale`, alongside `effectiveLocale`; see [base variables](template-variables.md#base-variables). That is what lets a single locale-less template branch on the recipient's language for its own copy.
+
 One exception, inherited from Keycloak rather than introduced here: `linkExpirationFormatted` is built in English (`2 hours`) whatever the effective locale is. Use `linkExpiration`, the raw number of minutes, if you want to phrase that yourself in the template.
 
 Resolution, most specific first:
